@@ -2,8 +2,6 @@
 
 An interactive sausage dog (dachshund) desktop pet for macOS. Feed him, play fetch, keep him clean and happy, and focus together with built-in Pomodoro sessions. Dachsy lives comfortably in a window on your desktop with an accompanying menu bar control center, and features an optional AI personality via Claude or Ollama.
 
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue) ![Swift 5.9](https://img.shields.io/badge/Swift-5.9-orange)
-
 ---
 
 ## ✨ Features
@@ -138,8 +136,3 @@ To have Dachsy launch automatically:
 
 **System Settings → General → Login Items → add Dachsy**
 
----
-
-## License
-
-Apache-2.0
