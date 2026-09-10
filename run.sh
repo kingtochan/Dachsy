@@ -1,9 +1,10 @@
-#!/bin/bash
-# Launch Dachsy immediately or build & launch if not yet packaged
+#!/usr/bin/env bash
+set -euo pipefail
+
 cd "$(dirname "$0")"
 
-if [ -d "Dachsy.app" ]; then
+if [[ -d Dachsy.app ]]; then
     open Dachsy.app
 else
-    ./build_app.sh --run
+    exec ./build_app.sh --run
 fi

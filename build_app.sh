@@ -1,82 +1,37 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
-# ==============================================================================
-# Dachsy 🐾 - Build & Package Script
-# Compiles release binary, bundles resources, signs ad-hoc, and optionally runs.
-# ==============================================================================
+cd "$(dirname "$0")"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+app_name="Dachsy"
+build_bundle=".build/$app_name.app"
+app_bundle="$app_name.app"
+contents_dir="$build_bundle/Contents"
 
-APP_NAME="Dachsy"
-APP_BUNDLE="${APP_NAME}.app"
-CONTENTS_DIR="${APP_BUNDLE}/Contents"
-MACOS_DIR="${CONTENTS_DIR}/MacOS"
-RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+if [[ "${1:-}" != "" && "${1:-}" != "--run" ]]; then
+    echo "Usage: $0 [--run]" >&2
+    exit 2
+fi
 
-echo "🐾 Building ${APP_NAME} (Release)..."
+echo "🐾 Building $app_name (Release)..."
 swift build -c release
 
-echo "📦 Packaging ${APP_BUNDLE}..."
-rm -rf "${APP_BUNDLE}"
-mkdir -p "${MACOS_DIR}"
-mkdir -p "${RESOURCES_DIR}"
+echo "📦 Packaging $app_bundle..."
+rm -rf "$build_bundle" "$app_bundle"
+mkdir -p "$contents_dir/MacOS" "$contents_dir/Resources"
+cp ".build/release/$app_name" "$contents_dir/MacOS/$app_name"
+cp AppInfo.plist "$contents_dir/Info.plist"
+cp -R Sources/Dachsy/Resources/. "$contents_dir/Resources/"
 
-# Copy binary
-cp ".build/release/${APP_NAME}" "${MACOS_DIR}/${APP_NAME}"
+echo "🔏 Signing $app_bundle with an ad-hoc signature..."
+xattr -cr "$build_bundle"
+codesign -s - -f --deep "$build_bundle"
+codesign --verify --deep --strict "$build_bundle"
+mv "$build_bundle" "$app_bundle"
 
-# Copy resources
-if [ -d "Sources/Dachsy/Resources/sausage_dog_scenarios" ]; then
-    cp -r "Sources/Dachsy/Resources/sausage_dog_scenarios" "${RESOURCES_DIR}/"
-fi
+echo "✅ Build and packaging complete: $app_bundle"
 
-if [ -f "Sources/Dachsy/Resources/AppIcon.icns" ]; then
-    cp "Sources/Dachsy/Resources/AppIcon.icns" "${RESOURCES_DIR}/"
-fi
-
-# Generate Info.plist
-cat > "${CONTENTS_DIR}/Info.plist" << 'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDisplayName</key>
-    <string>Dachsy</string>
-    <key>CFBundleExecutable</key>
-    <string>Dachsy</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.dachsy.pet</string>
-    <key>CFBundleInfoDictionaryVersion</key>
-    <string>6.0</string>
-    <key>CFBundleName</key>
-    <string>Dachsy</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>1.3.0</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSPrincipalClass</key>
-    <string>NSApplication</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-</dict>
-</plist>
-EOF
-
-# Code signing
-echo "🔏 Signing ${APP_BUNDLE} with ad-hoc signature..."
-xattr -cr "${APP_BUNDLE}"
-codesign -s - -f --deep "${APP_BUNDLE}"
-
-echo "✅ Build & packaging complete: ${APP_BUNDLE}"
-
-if [ "$1" == "--run" ]; then
-    echo "🚀 Launching ${APP_NAME}..."
-    open "${APP_BUNDLE}"
+if [[ "${1:-}" == "--run" ]]; then
+    echo "🚀 Launching $app_name..."
+    open "$app_bundle"
 fi
