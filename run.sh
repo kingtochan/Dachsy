@@ -1,4 +1,9 @@
 #!/bin/bash
-# Build and launch Dachsy Pet Widget
+# Launch Dachsy immediately or build & launch if not yet packaged
 cd "$(dirname "$0")"
-swift build 2>&1 && open .build/debug/PetWidget
+
+if [ -d "Dachsy.app" ]; then
+    open Dachsy.app
+else
+    ./build_app.sh --run
+fi

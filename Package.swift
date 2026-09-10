@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "PetWidget",
+    name: "Dachsy",
     platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(
-            name: "PetWidget",
-            path: "Sources/PetWidget",
+            name: "Dachsy",
+            path: "Sources/Dachsy",
             resources: [
                 .process("Resources")
             ]

@@ -45,30 +45,9 @@ enum DogScenario: String, CaseIterable {
             return ["*big yawn* 😴", "So... sleepy...", "Need nap soon...", "*droopy eyes*"]
         }
     }
-
 }
 
-// MARK: - Dog Stats
-
-struct DogStats {
-    var hunger: Double = 80       // 0-100, decreases over time
-    var happiness: Double = 80    // 0-100, decreases over time
-    var energy: Double = 80       // 0-100, play costs energy, sleep restores
-    var cleanliness: Double = 80  // 0-100, decreases slowly
-
-    var currentScenario: DogScenario {
-        if energy <= 10 { return .sleeping }
-        if energy <= 25 { return .tired }
-        if hunger <= 20 { return .hungry }
-        if cleanliness <= 20 { return .dirty }
-        if happiness >= 88 { return .excited }
-        if happiness >= 65 { return .happy }
-        if happiness <= 25 { return .sad }
-        return .default
-    }
-}
-
-// MARK: - Image Loading
+// MARK: - Scenario Image Loading
 
 func dogImage(for scenario: DogScenario) -> NSImage {
     // .app bundle: images are in Contents/Resources/sausage_dog_scenarios/

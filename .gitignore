@@ -2,8 +2,10 @@
 .build/
 *.o
 *.d
+.swiftpm/xcode/
+.swiftpm/configuration/
 
-# Xcode
+# Xcode & DerivedData
 xcuserdata/
 *.xcodeproj/
 DerivedData/
@@ -17,14 +19,37 @@ DerivedData/
 *.perspectivev3
 !default.perspectivev3
 
-# Editor config
-.vscode/
+# App products & archives
+*.ipa
+*.dSYM/
+*.dSYM.zip
 
-# macOS
+# macOS system files
 .DS_Store
+*/.DS_Store
 .AppleDouble
 .LSOverride
 ._*
+.Spotlight-V100
+.Trashes
 
-# App product
-Dachsy.app/
+# Editor & IDE configs
+.vscode/
+.idea/
+*.swp
+*~
+.Rhistory
+*.Rhistory
+.RData
+
+# Secrets & Environment variables (Security protection)
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.cert
+*.p12
+*.token
+*.secret
+credentials.json
