@@ -38,33 +38,22 @@ Build and open it in one step:
 
 ## What Dachsy can do
 
-- Track hunger, happiness, energy, and cleanliness over time.
-- Respond to feeding, playing, cleaning, and petting with animated dog states and optional sound effects.
-- Run a 1–120 minute focus session while Dachsy studies alongside you.
-- Chat using fast built-in offline responses.
-- Offer quick actions and window controls from the menu-bar paw icon.
-- Stay above other windows when **Always on Top** is enabled.
+- Track food, joy, energy, and cleanliness. Stats are saved between launches, and Dachsy rests gently while you're away.
+- React to feeding, playing, baths, and petting with pixel-art animations, speech bubbles, and optional sound effects.
+- Take naps: Dachsy dozes off when exhausted and wakes up fully rested, or you can tuck them in and wake them yourself.
+- Run a 1–120 minute focus session (presets for 15, 25, 45, and 60 minutes). The countdown shows in the menu bar, and stats pause while you work.
+- Chat with fast, offline replies. Words like *feed*, *walk*, *bath*, or *nap* trigger actions.
+- Live in the menu bar: closing the window hides Dachsy instead of quitting, and the paw menu shows stats and quick actions.
+- Stay above other windows (**Always on Top**) or follow you across Spaces.
 
 | Interaction | Result |
 |---|---|
 | Click Dachsy | Pet Dachsy |
-| Feed, Play, Clean, Pet | Change Dachsy’s stats and animation |
-| Work | Choose and start a focus session |
-| Chat field | Talk to Dachsy or use feed/play/sleep words |
-| Menu-bar paw | Use quick actions, show the window, or quit |
-
-## Optional AI personality
-
-Dachsy works fully offline by default. To use dynamic responses, open the gear icon in the app and enable **AI Personality**.
-
-- **Claude:** add an Anthropic API key. Dachsy uses `claude-3-5-haiku-latest`.
-- **Ollama:** install [Ollama](https://ollama.com), start it locally, and enter a model name such as `llama3.2:1b`. For example:
-
-  ```bash
-  ollama pull llama3.2:1b
-  ```
-
-If an AI request is unavailable or fails, Dachsy falls back to its local responses.
+| ⌘1 – ⌘5 | Feed, Play, Bath, Pet, Nap/Wake |
+| ⌘F | Open the focus-session panel |
+| ⌘, or the gear | Settings: pet name, always on top, Spaces, sounds, reset |
+| ⌘W / close button | Hide to the menu bar (click the Dock icon or paw menu to bring back) |
+| Menu-bar paw | Stats, quick actions, focus start/stop, show window, quit |
 
 ## Project layout
 
@@ -75,7 +64,7 @@ If an AI request is unavailable or fails, Dachsy falls back to its local respons
 │   ├── App/                    # SwiftUI entry point and menu-bar integration
 │   ├── Models/                 # Dog state, stats, and interaction logic
 │   ├── Views/                  # Desktop-pet interface
-│   ├── Utilities/              # Sound and optional AI services
+│   ├── Utilities/              # Sound effects and offline chat
 │   ├── Windowing/              # AppKit window behaviour
 │   └── Resources/              # Icon and dog-state artwork
 ├── build_app.sh                # Release build, packaging, and signing

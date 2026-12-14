@@ -1,5 +1,5 @@
-import Foundation
 import AppKit
+import Combine
 import SwiftUI
 
 // MARK: - Dog View Model
@@ -8,286 +8,360 @@ import SwiftUI
 final class DogViewModel: ObservableObject {
     static let shared = DogViewModel()
 
-    @Published var stats = DogStats()
-    @Published var currentScenario: DogScenario = .default
-    @Published var speechText: String? = nil
-    @Published var isInteracting = false
-    @Published var isLoadingAI = false
+    @Published private(set) var stats: DogStats
+    @Published private(set) var scenario: DogScenario = .default
+    @Published private(set) var speech: String?
+    @Published private(set) var isAsleep: Bool
+    @Published private(set) var sessionsCompleted: Int
 
-    // Settings
-    @Published var alwaysOnTop: Bool = UserDefaults.standard.bool(forKey: "alwaysOnTop")
-    @Published var muteSounds: Bool = UserDefaults.standard.bool(forKey: "muteSounds")
-    @Published var aiConfig: AIConfig
+    // Focus session
+    @Published private(set) var focus: FocusSession?
+    @Published private(set) var focusRemaining: Int = 0
 
-    // Pomodoro Focus Session
-    @Published var pomodoroTimeRemaining: Int? = nil
-    @Published var isPomodoroRunning: Bool = false
-    @Published var isWorkLocked: Bool = false
+    /// A short-lived animation scenario (eating, playing…) that overrides the mood.
+    private var activeAction: DogScenario?
+    private var actionReset: DispatchWorkItem?
 
     private var decayTimer: Timer?
+    private var focusTimer: Timer?
     private var speechTimer: Timer?
-    private var pomodoroTimer: Timer?
-    private var pomodoroTotalSeconds: Int = 0
-    private var isForcedSleeping = false
+    private var lastTick = Date()
+    private var cancellables = Set<AnyCancellable>()
 
-    init() {
-        let providerString = UserDefaults.standard.string(forKey: "aiProvider") ?? AIProvider.claude.rawValue
-        let provider = AIProvider(rawValue: providerString) ?? .claude
-        let key = UserDefaults.standard.string(forKey: "claudeApiKey") ?? ""
-        let model = UserDefaults.standard.string(forKey: "ollamaModel") ?? "llama3.2:1b"
-        let aiEnabled = UserDefaults.standard.object(forKey: "aiEnabled") as? Bool ?? (!key.isEmpty)
+    private static let stateKey = "dachsy.state.v2"
+    private static let tickInterval: TimeInterval = 30
+    /// Gaps longer than this (Mac asleep, app suspended) are treated as time away.
+    private static let awayThreshold: TimeInterval = 5 * 60
 
-        self.aiConfig = AIConfig(
-            enabled: aiEnabled,
-            provider: provider,
-            claudeApiKey: key,
-            ollamaModel: model
-        )
-
-        updateScenario()
-        startDecayTimer()
+    private struct SavedState: Codable {
+        var stats: DogStats
+        var isAsleep: Bool
+        var sessionsCompleted: Int
+        var savedAt: Date
     }
 
-    deinit {
-        decayTimer?.invalidate()
-        speechTimer?.invalidate()
-        pomodoroTimer?.invalidate()
-    }
-
-    // MARK: - Stat Decay & Scenario
-
-    private func startDecayTimer() {
-        decayTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.decayStats()
+    private init() {
+        var greeting: String?
+        if let data = UserDefaults.standard.data(forKey: Self.stateKey),
+           let saved = try? JSONDecoder().decode(SavedState.self, from: data) {
+            var restored = saved.stats
+            let away = Date().timeIntervalSince(saved.savedAt)
+            if away > Self.awayThreshold {
+                restored.catchUp(minutes: away / 60)
+                isAsleep = false
+                greeting = away > 30 * 60 ? "You're back! I missed you! 🐾" : nil
+            } else {
+                isAsleep = saved.isAsleep
             }
-        }
-    }
-
-    private func decayStats() {
-        guard !isPomodoroRunning else { return }
-
-        let isSleeping = (currentScenario == .sleeping)
-        stats.applyDecay(isSleeping: isSleeping)
-
-        if isSleeping && stats.energy >= 100 {
-            isForcedSleeping = false
-        }
-
-        if !isInteracting {
-            updateScenario()
-        }
-    }
-
-    func updateScenario() {
-        if isForcedSleeping {
-            currentScenario = .sleeping
-        } else if isPomodoroRunning {
-            return
+            stats = restored
+            sessionsCompleted = saved.sessionsCompleted
         } else {
-            currentScenario = stats.currentScenario
+            stats = DogStats()
+            isAsleep = false
+            sessionsCompleted = 0
+            greeting = "Woof! Nice to meet you! 🐾"
+        }
+
+        refreshScenario(announce: false)
+        startDecayTimer()
+        observeForSaving()
+        observeSystemSleep()
+        if let greeting { speak(greeting) }
+    }
+
+    // MARK: - Availability
+
+    func availability(of action: PetAction) -> ActionAvailability {
+        let name = AppSettings.shared.displayName
+        if focus != nil && action != .pet {
+            return .disabled("\(name) is focusing with you")
+        }
+        switch action {
+        case .feed, .clean:
+            return isAsleep ? .disabled("\(name) is napping") : .enabled
+        case .play:
+            if isAsleep { return .disabled("\(name) is napping") }
+            return stats.energy < DogStats.minEnergyToPlay ? .disabled("Too tired to play. Try a nap") : .enabled
+        case .pet:
+            return .enabled
+        case .nap:
+            if isAsleep && stats.energy < DogStats.minEnergyToWake {
+                return .disabled("Too sleepy to wake up yet")
+            }
+            return .enabled
         }
     }
 
-    // MARK: - Core Pet Interactions
+    func perform(_ action: PetAction) {
+        guard availability(of: action).isEnabled else {
+            if let reason = availability(of: action).reason { speak(reason) }
+            return
+        }
+        switch action {
+        case .feed: feed()
+        case .play: play()
+        case .clean: clean()
+        case .pet: pet()
+        case .nap: isAsleep ? wake() : nap()
+        }
+    }
 
-    func feed() {
-        isForcedSleeping = false
-        guard !isInteracting else { return }
-        guard stats.energy > 15 else {
-            speak(text: "Zzz... later... 💤")
+    // MARK: - Interactions
+
+    private func feed() {
+        guard stats.hunger < 95 else {
+            speak("*burp* I'm stuffed! 🫃")
             return
         }
         stats.feed()
         SoundManager.shared.playFeed()
-        performInteraction(scenario: .feeding, duration: 2.0)
+        animate(.feeding, for: 2.0)
     }
 
-    func play() {
-        isForcedSleeping = false
-        guard !isInteracting else { return }
-        guard stats.energy > 15 else {
-            speak(text: "Too tired... need sleep 😴")
-            return
-        }
+    private func play() {
         stats.play()
         SoundManager.shared.playPlay()
-        performInteraction(scenario: .playing, duration: 2.5)
+        animate(.playing, for: 2.5)
     }
 
-    func clean() {
-        isForcedSleeping = false
-        guard !isInteracting else { return }
+    private func clean() {
+        guard stats.cleanliness < 95 else {
+            speak("Already squeaky clean! ✨")
+            return
+        }
         stats.clean()
-        SoundManager.shared.playFeed()
-        performInteraction(scenario: .happy, duration: 2.0)
+        SoundManager.shared.playClean()
+        animate(.happy, for: 2.0, line: ["*splish splash* 🛁", "*shakes off water*", "So fresh! ✨", "Bubbles!! 🫧"].randomElement())
     }
 
-    func pet() {
-        isForcedSleeping = false
-        guard !isInteracting else { return }
-        guard stats.energy > 15 else {
-            speak(text: "Zzz... 💤")
-            return
-        }
-        stats.pet()
+    private func pet() {
         SoundManager.shared.playPet()
-        performInteraction(scenario: .excited, duration: 2.0)
-    }
-
-    private func performInteraction(scenario: DogScenario, duration: Double) {
-        isInteracting = true
-        currentScenario = scenario
-        speak(text: scenario.responses.randomElement() ?? "Woof! 🐾")
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
-            self?.isInteracting = false
-            self?.updateScenario()
-        }
-    }
-
-    // MARK: - Pomodoro
-
-    func startPomodoro(totalSeconds: Int) {
-        guard !isPomodoroRunning else { return }
-        isForcedSleeping = false
-        pomodoroTotalSeconds = totalSeconds
-        pomodoroTimeRemaining = totalSeconds
-        isPomodoroRunning = true
-        isWorkLocked = true
-        stats.resetForFocus()
-        currentScenario = .studying
-        speak(text: DogScenario.studying.responses.randomElement() ?? "*hits the books* 📚")
-
-        pomodoroTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.tickPomodoro()
-            }
-        }
-    }
-
-    private func tickPomodoro() {
-        guard let remaining = pomodoroTimeRemaining else { return }
-
-        if remaining <= 0 {
-            finishPomodoro()
-            return
-        }
-
-        let next = remaining - 1
-        pomodoroTimeRemaining = next
-
-        if next == pomodoroTotalSeconds / 2 {
-            currentScenario = .focus
-        }
-    }
-
-    private func finishPomodoro() {
-        pomodoroTimer?.invalidate()
-        pomodoroTimer = nil
-        isPomodoroRunning = false
-        isWorkLocked = false
-        pomodoroTimeRemaining = nil
-        SoundManager.shared.playPomodoroFinish()
-        performInteraction(scenario: .excited, duration: 3.0)
-    }
-
-    // MARK: - Chat Processing
-
-    private func detectAndApplyChatAction(from message: String) -> DogScenario? {
-        let lower = message.lowercased()
-        guard !lower.contains("don't") && !lower.contains("do not") else { return nil }
-
-        let feedKeywords = ["feed", "eat", "food", "hungry", "treat", "snack", "bone", "meal"]
-        let playKeywords = ["play", "fetch", "run", "walk", "ball", "game", "fun"]
-        let sleepKeywords = ["sleep", "nap", "rest", "bed", "tired", "sleepy", "night"]
-
-        if feedKeywords.contains(where: { lower.contains($0) }) {
-            guard stats.energy > 15 else { return nil }
-            stats.feed()
-            SoundManager.shared.playFeed()
-            return .feeding
-        } else if playKeywords.contains(where: { lower.contains($0) }) {
-            guard stats.energy > 15 else { return nil }
-            stats.play()
-            SoundManager.shared.playPlay()
-            return .playing
-        } else if sleepKeywords.contains(where: { lower.contains($0) }) {
-            return .sleeping
-        }
-        return nil
-    }
-
-    func chat(message: String) {
-        let trimmed = message.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, !isInteracting else { return }
-
-        isForcedSleeping = false
-        let actionScenario = detectAndApplyChatAction(from: trimmed)
-
-        if actionScenario == .sleeping {
-            isForcedSleeping = true
-            currentScenario = .sleeping
-        } else if let scenario = actionScenario {
-            currentScenario = scenario
-        }
-
-        // Check if optional AI is active
-        if aiConfig.isReady {
-            isLoadingAI = true
-            let capturedConfig = aiConfig
-            let capturedStats = stats
-
-            Task {
-                let aiResult = await AIService.shared.generateChatResponse(
-                    config: capturedConfig,
-                    userMessage: trimmed,
-                    stats: capturedStats
-                )
-
-                self.isLoadingAI = false
-
-                if let result = aiResult {
-                    self.stats.happiness = min(100, max(0, self.stats.happiness + (result.happinessDelta == 0 ? 2 : result.happinessDelta)))
-                    self.speak(text: result.text)
-                } else {
-                    // Fallback to local responder if AI request fails or times out
-                    let fallback = LocalResponder.respond(to: trimmed, scenario: self.currentScenario)
-                    self.stats.happiness = min(100, max(0, self.stats.happiness + fallback.happinessDelta))
-                    self.speak(text: fallback.text)
-                }
-            }
+        if isAsleep {
+            stats.pet(gentle: true)
+            speak("*snuggles closer* Zzz… 💕")
+        } else if focus != nil {
+            stats.pet(gentle: true)
+            speak(["You've got this! 💪", "*happy tail thump* Keep going!", "*nudges you back to work* 📚"].randomElement()!)
         } else {
-            // Instant built-in local response
-            let localResponse = LocalResponder.respond(to: trimmed, scenario: currentScenario)
-            stats.happiness = min(100, max(0, stats.happiness + localResponse.happinessDelta))
-            speak(text: localResponse.text)
+            stats.pet()
+            animate(.excited, for: 2.0)
         }
     }
 
-    // MARK: - Speech Display
+    private func nap() {
+        cancelAction()
+        isAsleep = true
+        SoundManager.shared.playNap()
+        refreshScenario(announce: false)
+        speak("Nap time… 💤")
+    }
 
-    func speak(text: String) {
-        speechTimer?.invalidate()
-        speechText = text
-        speechTimer = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                withAnimation(.easeOut(duration: 0.4)) {
-                    self?.speechText = nil
-                }
+    private func wake() {
+        isAsleep = false
+        refreshScenario(announce: false)
+        speak("*stretches* Good morning! ☀️")
+    }
+
+    private func animate(_ scenario: DogScenario, for duration: TimeInterval, line: String? = nil) {
+        cancelAction()
+        activeAction = scenario
+        refreshScenario(announce: false)
+        speak(line ?? scenario.randomLine)
+
+        let reset = DispatchWorkItem { [weak self] in
+            self?.activeAction = nil
+            self?.refreshScenario(announce: false)
+        }
+        actionReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: reset)
+    }
+
+    private func cancelAction() {
+        actionReset?.cancel()
+        actionReset = nil
+        activeAction = nil
+    }
+
+    // MARK: - Chat
+
+    func chat(_ message: String) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        switch ChatResponder.interpret(trimmed, asleep: isAsleep, scenario: scenario) {
+        case .feed: perform(.feed)
+        case .play: perform(.play)
+        case .clean: perform(.clean)
+        case .nap, .wake: perform(.nap)
+        case let .reply(text, delta):
+            stats.adjustHappiness(by: delta)
+            speak(text)
+        }
+    }
+
+    // MARK: - Scenario
+
+    private func refreshScenario(announce: Bool = true) {
+        let next: DogScenario
+        if let activeAction {
+            next = activeAction
+        } else if let focus {
+            next = focus.progress() >= 0.5 ? .focus : .studying
+        } else if isAsleep {
+            next = .sleeping
+        } else {
+            next = stats.moodScenario
+        }
+        guard next != scenario else { return }
+        scenario = next
+        // Say something when a new need appears on its own (e.g. getting hungry).
+        if announce && next.isNeed { speak(next.randomLine) }
+    }
+
+    // MARK: - Time
+
+    private func startDecayTimer() {
+        let timer = Timer(timeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        timer.tolerance = 5
+        // `.common` keeps the timer firing while a menu is open or the window is dragged.
+        RunLoop.main.add(timer, forMode: .common)
+        decayTimer = timer
+    }
+
+    private func tick() {
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastTick)
+        lastTick = now
+
+        if elapsed > Self.awayThreshold {
+            stats.catchUp(minutes: elapsed / 60)
+            if isAsleep && stats.energy >= DogStats.minEnergyToWake { isAsleep = false }
+        } else if focus == nil {
+            // Stats are paused during focus sessions so Dachsy doesn't nag you.
+            stats.tick(minutes: elapsed / 60, asleep: isAsleep)
+        }
+
+        if focus == nil && activeAction == nil {
+            if !isAsleep && stats.energy <= DogStats.autoSleepEnergy {
+                isAsleep = true
+                speak("*yawns* Can't… keep… eyes open… 💤")
+            } else if isAsleep && stats.energy >= 100 {
+                // Sleep until fully rested. Waking at the threshold caused an endless
+                // doze/wake loop where energy never recovered.
+                isAsleep = false
+                speak("*stretches* All rested! Let's play! ☀️")
             }
         }
+        refreshScenario()
     }
 
-    // MARK: - Settings Persistence
+    private func observeSystemSleep() {
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.tick()
+                    self?.focusTick()
+                }
+            }
+            .store(in: &cancellables)
+    }
 
-    func saveSettings() {
-        UserDefaults.standard.set(alwaysOnTop, forKey: "alwaysOnTop")
-        UserDefaults.standard.set(muteSounds, forKey: "muteSounds")
-        UserDefaults.standard.set(aiConfig.enabled, forKey: "aiEnabled")
-        UserDefaults.standard.set(aiConfig.provider.rawValue, forKey: "aiProvider")
-        UserDefaults.standard.set(aiConfig.claudeApiKey, forKey: "claudeApiKey")
-        UserDefaults.standard.set(aiConfig.ollamaModel, forKey: "ollamaModel")
-        NotificationCenter.default.post(name: .alwaysOnTopChanged, object: nil)
+    // MARK: - Focus Sessions
+
+    func startFocus(minutes: Int) {
+        guard focus == nil else { return }
+        cancelAction()
+        isAsleep = false
+        let session = FocusSession(start: Date(), duration: TimeInterval(max(1, minutes) * 60))
+        focus = session
+        focusRemaining = session.remainingSeconds()
+        refreshScenario(announce: false)
+        speak(DogScenario.studying.randomLine)
+
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.focusTick() }
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        focusTimer = timer
+    }
+
+    func stopFocus() {
+        guard focus != nil else { return }
+        endFocusTimer()
+        refreshScenario(announce: false)
+        speak("Break time already? Okay! 🐾")
+    }
+
+    private func focusTick() {
+        guard let focus else { return }
+        // Remaining time is derived from the end date, so it stays accurate even if
+        // the timer is throttled by App Nap or the Mac sleeps.
+        focusRemaining = focus.remainingSeconds()
+        if focusRemaining <= 0 {
+            completeFocus()
+        } else {
+            refreshScenario(announce: false)
+        }
+    }
+
+    private func completeFocus() {
+        endFocusTimer()
+        sessionsCompleted += 1
+        stats.adjustHappiness(by: 15)
+        SoundManager.shared.playFocusDone()
+        animate(.excited, for: 3.0, line: "Session done! Great work! 🎉")
+    }
+
+    private func endFocusTimer() {
+        focusTimer?.invalidate()
+        focusTimer = nil
+        focus = nil
+        focusRemaining = 0
+        lastTick = Date()
+    }
+
+    // MARK: - Speech
+
+    func speak(_ text: String) {
+        speechTimer?.invalidate()
+        speech = text
+        let duration = min(7, 3 + Double(text.count) / 15)
+        let timer = Timer(timeInterval: duration, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.speech = nil }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        speechTimer = timer
+    }
+
+    // MARK: - Persistence
+
+    func resetPet() {
+        if focus != nil { endFocusTimer() }
+        cancelAction()
+        stats = DogStats()
+        isAsleep = false
+        sessionsCompleted = 0
+        refreshScenario(announce: false)
+        speak("Woof! A fresh start! 🐾")
+        save()
+    }
+
+    private func observeForSaving() {
+        Publishers.CombineLatest3($stats, $isAsleep, $sessionsCompleted)
+            .dropFirst()
+            .debounce(for: .seconds(1), scheduler: RunLoop.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.save() } }
+            .store(in: &cancellables)
+    }
+
+    func save() {
+        let state = SavedState(stats: stats, isAsleep: isAsleep, sessionsCompleted: sessionsCompleted, savedAt: Date())
+        if let data = try? JSONEncoder().encode(state) {
+            UserDefaults.standard.set(data, forKey: Self.stateKey)
+        }
     }
 }

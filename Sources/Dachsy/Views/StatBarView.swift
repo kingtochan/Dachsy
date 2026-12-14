@@ -1,40 +1,44 @@
 import SwiftUI
 
-// MARK: - Animated Stat Bar
+// MARK: - Segmented Retro Stat Bar
 
 struct StatBarView: View {
-    let icon: String
     let label: String
     let value: Double
     let color: Color
 
-    private var fillColor: Color {
-        if value < 25 { return .red }
-        if value < 50 { return .orange }
-        return color
+    private static let segments = 10
+
+    private var filled: Int {
+        guard value > 0 else { return 0 }
+        return max(1, Int((value / 100 * Double(Self.segments)).rounded()))
     }
 
+    private var isLow: Bool { value < DogStats.lowThreshold }
+
     var body: some View {
-        HStack(spacing: 6) {
-            Text(icon)
-                .font(.system(size: 13))
-                .frame(width: 18)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(Color.white.opacity(0.15))
-                        .frame(height: 8)
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(fillColor)
-                        .frame(width: geo.size.width * CGFloat(max(0, min(100, value)) / 100), height: 8)
-                        .animation(.easeInOut(duration: 0.5), value: value)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 0) {
+                Text(label)
+                    .foregroundStyle(Theme.shellTextDim)
+                Spacer(minLength: 4)
+                Text("\(Int(value.rounded()))")
+                    .foregroundStyle(isLow ? Theme.danger : Theme.shellText)
+                    .monospacedDigit()
+            }
+            .font(Theme.pixel(9))
+
+            HStack(spacing: 2) {
+                ForEach(0..<Self.segments, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(i < filled ? (isLow ? Theme.danger : color) : Color.white.opacity(0.08))
+                        .frame(height: 7)
                 }
             }
-            .frame(height: 8)
-            Text(label)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(.white.opacity(0.7))
-                .frame(width: 46, alignment: .leading)
+            .animation(.easeOut(duration: 0.25), value: filled)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue("\(Int(value.rounded())) percent")
     }
 }

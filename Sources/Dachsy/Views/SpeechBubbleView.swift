@@ -1,39 +1,44 @@
 import SwiftUI
 
-// MARK: - Speech Bubble & Tail
+// MARK: - Retro Speech Bubble
 
 struct SpeechBubbleView: View {
     let text: String
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text(text)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(.black)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 14)
-                        .fill(Color.white)
-                        .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
-                )
-            Triangle()
-                .fill(Color.white)
-                .frame(width: 16, height: 8)
-                .offset(y: -1)
-        }
+        Text(text)
+            .font(Theme.pixel(11, .semibold))
+            .foregroundStyle(Theme.lcdInk)
+            .multilineTextAlignment(.center)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.top, 7)
+            .padding(.bottom, 7 + BubbleShape.tailHeight)
+            .background(
+                ZStack {
+                    BubbleShape().fill(Theme.lcdInk).offset(x: 2, y: 2)
+                    BubbleShape().fill(Color(red: 0.99, green: 0.98, blue: 0.93))
+                    BubbleShape().stroke(Theme.lcdInk, lineWidth: 1.5)
+                }
+            )
+            .accessibilityLabel(text)
     }
 }
 
-struct Triangle: Shape {
+/// A rounded box with a small tail pointing down at the dog.
+struct BubbleShape: Shape {
+    static let tailHeight: CGFloat = 7
+
     func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.midX - 8, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.midX + 8, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-        path.closeSubpath()
+        let body = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - Self.tailHeight)
+        var path = Path(roundedRect: body, cornerRadius: 6)
+        var tail = Path()
+        tail.move(to: CGPoint(x: body.midX - 7, y: body.maxY - 0.5))
+        tail.addLine(to: CGPoint(x: body.midX, y: rect.maxY))
+        tail.addLine(to: CGPoint(x: body.midX + 7, y: body.maxY - 0.5))
+        tail.closeSubpath()
+        path = path.union(tail)
         return path
     }
 }

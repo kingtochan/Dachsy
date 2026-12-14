@@ -1,221 +1,193 @@
 import SwiftUI
-import AppKit
 
-// MARK: - Main Content View
+// MARK: - Main Window Content
 
 struct ContentView: View {
-    @ObservedObject var viewModel = DogViewModel.shared
+    static let size = CGSize(width: 300, height: 500)
+
+    @ObservedObject private var viewModel = DogViewModel.shared
+    @ObservedObject private var settings = AppSettings.shared
+    @State private var showFocusPanel = false
     @State private var showSettings = false
-    @State private var chatInput: String = ""
-    @State private var showPomodoroTimer: Bool = false
-    @State private var pomodoroSetMinutes: Int = 25
+    @State private var chatInput = ""
+    @FocusState private var chatFocused: Bool
+
+    private var focusPanelVisible: Bool { showFocusPanel || viewModel.focus != nil }
 
     var body: some View {
-        VStack(spacing: 0) {
-            statBars
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 12)
-
-            DogAreaView(viewModel: viewModel)
-                .padding(.bottom, 12)
-
-            actionButtons
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
-
-            chatInputRow
-                .padding(.horizontal, 12)
-                .padding(.bottom, showPomodoroTimer ? 8 : 14)
-
-            if showPomodoroTimer {
-                Divider()
-                    .background(Color.white.opacity(0.15))
-                    .padding(.horizontal, 12)
-                pomodoroSection
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .frame(width: 280, height: showPomodoroTimer ? 540 : 430)
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: showPomodoroTimer)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.13, green: 0.10, blue: 0.22),
-                    Color(red: 0.08, green: 0.06, blue: 0.16)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    showSettings = true
-                } label: {
-                    Image(systemName: "gearshape.fill")
-                        .foregroundStyle(.white.opacity(0.6))
-                }
-                .help("Settings")
-            }
-        }
-        .onChange(of: viewModel.isPomodoroRunning) { _, isRunning in
-            if !isRunning && viewModel.pomodoroTimeRemaining == nil && showPomodoroTimer {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                    showPomodoroTimer = false
-                }
-            }
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(viewModel: viewModel)
-        }
-    }
-
-    // MARK: - Stat Bars
-
-    private var statBars: some View {
-        VStack(spacing: 6) {
-            StatBarView(icon: "🍖", label: "Hunger", value: viewModel.stats.hunger, color: .orange)
-            StatBarView(icon: "💗", label: "Happy",  value: viewModel.stats.happiness, color: .pink)
-            StatBarView(icon: "⚡", label: "Energy", value: viewModel.stats.energy, color: .yellow)
-            StatBarView(icon: "🛁", label: "Clean",  value: viewModel.stats.cleanliness, color: .cyan)
-        }
-    }
-
-    // MARK: - Action Buttons
-
-    private var actionButtons: some View {
-        HStack(spacing: 6) {
-            ActionButton(icon: "🍖", label: "Feed",
-                         action: { viewModel.feed() },
-                         disabled: viewModel.stats.energy <= 15)
-            ActionButton(icon: "🎾", label: "Play",
-                         action: { viewModel.play() },
-                         disabled: viewModel.stats.energy <= 15)
-            ActionButton(icon: "🛁", label: "Clean",
-                         action: { viewModel.clean() },
-                         disabled: viewModel.stats.energy <= 15)
-            ActionButton(icon: "❤️", label: "Pet",
-                         action: { viewModel.pet() },
-                         disabled: viewModel.stats.energy <= 15)
-            ActionButton(icon: "💼", label: "Work",
-                         action: {
-                             withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                                 showPomodoroTimer.toggle()
-                             }
-                         },
-                         disabled: viewModel.isWorkLocked)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    // MARK: - Pomodoro Section
-
-    private var pomodoroSection: some View {
         VStack(spacing: 10) {
-            if viewModel.isPomodoroRunning {
-                VStack(spacing: 6) {
-                    Text(formattedTime(viewModel.pomodoroTimeRemaining ?? 0))
-                        .font(.system(size: 38, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white)
-                    Text(viewModel.currentScenario == .focus ? "Deep focus 🔥" : "Studying hard 📚")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.55))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-            } else {
-                HStack {
-                    Text("Focus duration")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.white.opacity(0.7))
-                    Spacer()
-                    Stepper(value: $pomodoroSetMinutes, in: 1...120) {
-                        Text("\(pomodoroSetMinutes) min")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white)
-                    }
-                }
+            header
+            DogScreenView(viewModel: viewModel)
+            stats
 
-                Button {
-                    viewModel.startPomodoro(totalSeconds: pomodoroSetMinutes * 60)
-                } label: {
-                    Text("Start Focus Session")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(Color.purple.opacity(0.5))
-                                .overlay(RoundedRectangle(cornerRadius: 10)
-                                    .stroke(Color.purple.opacity(0.6), lineWidth: 1))
-                        )
+            Group {
+                if focusPanelVisible {
+                    FocusPanelView(viewModel: viewModel, settings: settings) { showFocusPanel = false }
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else {
+                    VStack(spacing: 8) {
+                        actionGrid
+                        chatRow
+                    }
+                    .transition(.move(edge: .leading).combined(with: .opacity))
                 }
-                .buttonStyle(.plain)
+            }
+            .frame(height: 150)
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: focusPanelVisible)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
+        .background(
+            LinearGradient(colors: [Theme.shellTop, Theme.shellBottom], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        )
+        .preferredColorScheme(.dark)
+        .onChange(of: viewModel.focus) { _, focus in
+            if focus == nil { showFocusPanel = false }
+        }
+    }
+
+    // MARK: Header (sits in the transparent title bar, next to the traffic lights)
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Spacer().frame(width: 62)
+            Text(settings.displayName.uppercased())
+                .font(Theme.pixel(13, .heavy))
+                .foregroundStyle(Theme.shellText)
+                .lineLimit(1)
+                .tracking(1.5)
+            Spacer(minLength: 4)
+            headerButton(settings.alwaysOnTop ? "pin.fill" : "pin",
+                         help: settings.alwaysOnTop ? "Always on top: on" : "Always on top: off",
+                         active: settings.alwaysOnTop) {
+                settings.alwaysOnTop.toggle()
+            }
+            headerButton("gearshape.fill", help: "Settings (⌘,)") { showSettings.toggle() }
+                .popover(isPresented: $showSettings, arrowEdge: .bottom) { SettingsView() }
+        }
+        .frame(height: 22)
+    }
+
+    private func headerButton(_ symbol: String, help: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(active ? Theme.accent : Theme.shellTextDim)
+                .frame(width: 24, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    // MARK: Stats
+
+    private var stats: some View {
+        Grid(horizontalSpacing: 14, verticalSpacing: 6) {
+            GridRow {
+                StatBarView(label: "FOOD", value: viewModel.stats.hunger, color: Theme.food)
+                StatBarView(label: "JOY", value: viewModel.stats.happiness, color: Theme.joy)
+            }
+            GridRow {
+                StatBarView(label: "ENERGY", value: viewModel.stats.energy, color: Theme.energy)
+                StatBarView(label: "CLEAN", value: viewModel.stats.cleanliness, color: Theme.clean)
             }
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color.white.opacity(0.07))
-                .overlay(RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.white.opacity(0.12), lineWidth: 1))
-        )
+        .padding(.horizontal, 4)
     }
 
-    private func formattedTime(_ seconds: Int) -> String {
-        String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    // MARK: Actions
+
+    private var actionGrid: some View {
+        Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+            GridRow {
+                actionButton(.feed)
+                actionButton(.play)
+                actionButton(.clean)
+            }
+            GridRow {
+                actionButton(.pet)
+                actionButton(.nap)
+                Button {
+                    showFocusPanel = true
+                } label: {
+                    actionLabel(title: "Focus", symbol: "timer")
+                }
+                .buttonStyle(RetroButtonStyle(face: Theme.accent, edge: Theme.accentEdge))
+                .keyboardShortcut("f", modifiers: .command)
+                .help("Start a focus session (⌘F)")
+            }
+        }
+        .frame(height: 104)
     }
 
-    // MARK: - Chat Input
-
-    private var isChatDisabled: Bool {
-        chatInput.trimmingCharacters(in: .whitespaces).isEmpty ||
-        viewModel.isInteracting ||
-        viewModel.isLoadingAI ||
-        viewModel.stats.energy <= 10
+    private func actionButton(_ action: PetAction) -> some View {
+        let availability = viewModel.availability(of: action)
+        return Button {
+            viewModel.perform(action)
+        } label: {
+            actionLabel(title: action.title(asleep: viewModel.isAsleep), symbol: action.symbol(asleep: viewModel.isAsleep))
+        }
+        .buttonStyle(RetroButtonStyle())
+        .disabled(!availability.isEnabled)
+        .keyboardShortcut(KeyEquivalent(action.shortcut), modifiers: .command)
+        .help(availability.reason ?? "\(action.title(asleep: viewModel.isAsleep)) (⌘\(action.shortcut))")
     }
 
-    private var chatInputRow: some View {
-        HStack(spacing: 8) {
-            TextField("Say something to Dachsy...", text: $chatInput)
+    private func actionLabel(title: String, symbol: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(height: 17)
+            Text(title.uppercased())
+                .font(Theme.pixel(9))
+        }
+    }
+
+    // MARK: Chat
+
+    private var canSend: Bool { !chatInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var chatRow: some View {
+        HStack(spacing: 6) {
+            TextField("", text: $chatInput, prompt: Text("Say something…").foregroundStyle(Theme.shellTextDim))
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundColor(.white)
+                .font(Theme.pixel(11, .medium))
+                .foregroundStyle(Theme.shellText)
+                .focused($chatFocused)
+                .onSubmit(sendChat)
+                .onChange(of: chatInput) { _, value in
+                    if value.count > 120 { chatInput = String(value.prefix(120)) }
+                }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .frame(height: 30)
                 .background(
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(Color.white.opacity(0.12))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.black.opacity(0.25))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(chatFocused ? Theme.accent.opacity(0.7) : .white.opacity(0.1), lineWidth: 1)
                         )
                 )
-                .onSubmit { sendChat() }
 
             Button(action: sendChat) {
-                Image(systemName: "paperplane.fill")
-                    .font(.system(size: 13))
-                    .foregroundColor(isChatDisabled ? .white.opacity(0.3) : .white.opacity(0.85))
-                    .padding(7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(Color.white.opacity(isChatDisabled ? 0.06 : 0.18))
-                    )
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 12, weight: .bold))
             }
-            .buttonStyle(.plain)
-            .disabled(isChatDisabled)
+            .buttonStyle(RetroButtonStyle(face: canSend ? Theme.accent : Theme.key,
+                                          edge: canSend ? Theme.accentEdge : Theme.keyEdge, cornerRadius: 8))
+            .frame(width: 34, height: 33)
+            .disabled(!canSend)
+            .help("Send (Return)")
         }
     }
 
     private func sendChat() {
-        let msg = chatInput.trimmingCharacters(in: .whitespaces)
-        guard !msg.isEmpty, !isChatDisabled else { return }
-        viewModel.chat(message: msg)
+        guard canSend else { return }
+        viewModel.chat(chatInput)
         chatInput = ""
     }
 }
